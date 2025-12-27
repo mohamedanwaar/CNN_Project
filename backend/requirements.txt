@@ -1,0 +1,19 @@
+# FastAPI Backend Dependencies
+fastapi
+uvicorn[standard]
+python-multipart
+Pillow
+numpy
+pydantic
+pydantic-settings
+aiofiles
+
+# For ML Model (uncomment when needed)
+# torch
+# torchvision
+# tensorflow
+# opencv-python
+
+# For PDF report generation
+# reportlab
+# weasyprint
