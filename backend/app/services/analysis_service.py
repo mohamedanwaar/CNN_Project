@@ -1,60 +1,114 @@
 """
-Damage Analysis Service
-This is where you integrate your ML model
+Damage Analysis Service with Real ML Model Integration
 """
 import uuid
 import time
-import random
 from datetime import datetime
 from pathlib import Path
 from PIL import Image
 import numpy as np
-from typing import Optional, Tuple
+from typing import Optional
 
 from ..models.schemas import AnalysisResponse, DamageClass, DetailedStats
 from ..core.config import settings
+
+# Import PyTorch and model - required for operation
+import torch
+from torchvision import transforms
+from ..models.deeplab import DeepLabV3Plus, load_model
 
 
 class DamageAnalysisService:
     """
     Service for analyzing satellite images for damage.
-    Replace the mock methods with your actual ML model inference.
+    Uses DeepLabV3+ model for semantic segmentation.
+    
+    Model outputs 5 classes:
+        0: Background (no building)
+        1: No Damage
+        2: Minor Damage
+        3: Major Damage
+        4: Destroyed
     """
+    
+    # ImageNet normalization
+    MEAN = [0.485, 0.456, 0.406]
+    STD = [0.229, 0.224, 0.225]
+    
+    # Damage class colors (RGBA) - 5 classes
+    DAMAGE_COLORS = {
+        0: [128, 128, 128, 100],  # Gray - Background (semi-transparent)
+        1: [34, 197, 94, 180],    # Green - No Damage
+        2: [234, 179, 8, 180],    # Yellow - Minor
+        3: [249, 115, 22, 180],   # Orange - Major
+        4: [220, 38, 38, 180],    # Red - Destroyed
+    }
+    
+    # Weights for damage percentage calculation (excluding background)
+    DAMAGE_WEIGHTS = {
+        0: 0.0,   # Background - not counted
+        1: 0.0,   # No Damage
+        2: 0.33,  # Minor
+        3: 0.67,  # Major
+        4: 1.0,   # Destroyed
+    }
     
     def __init__(self):
         self.model = None
         self.model_loaded = False
+        self.device = 'cpu'
+        self.transform = None
         self._load_model()
     
     def _load_model(self):
-        """
-        Load your ML model here.
-        Example for PyTorch:
-            import torch
-            self.model = torch.load(settings.MODEL_PATH)
-            self.model.eval()
-            self.model_loaded = True
-        """
-        # TODO: Load your actual model
-        # For now, we'll use mock predictions
-        print("📦 Model loading skipped (using mock predictions)")
-        self.model_loaded = False
+        """Load the DeepLabV3+ model from checkpoint."""
+        # Model path - check multiple locations
+        model_paths = [
+            settings.BASE_DIR / "models" / "best.pth",
+            settings.BASE_DIR.parent / "best.pth",
+            Path("models/best.pth"),
+        ]
+        
+        model_path = None
+        for path in model_paths:
+            if path.exists():
+                model_path = path
+                break
+        
+        if model_path is None:
+            searched_paths = [str(p) for p in model_paths]
+            raise FileNotFoundError(
+                f"Model file 'best.pth' not found. Searched locations: {searched_paths}"
+            )
+        
+        # Setup device
+        self.device = 'cuda' if torch.cuda.is_available() else 'cpu'
+        print(f"🖥️ Using device: {self.device}")
+        
+        # Load model
+        print(f"📦 Loading model from: {model_path}")
+        self.model = load_model(str(model_path), self.device)
+        self.model = self.model.to(self.device)
+        self.model.eval()
+        
+        # Setup transform
+        self.transform = transforms.Compose([
+            transforms.ToTensor(),
+            transforms.Normalize(mean=self.MEAN, std=self.STD)
+        ])
+        
+        self.model_loaded = True
+        print("✅ Model loaded successfully!")
     
     async def analyze_images(
         self,
         before_image_path: Path,
         after_image_path: Path
     ) -> AnalysisResponse:
-        """
-        Analyze before/after satellite images for damage.
+        """Analyze before/after satellite images for damage."""
+        if not self.model_loaded or self.model is None:
+            raise RuntimeError("Model is not loaded. Cannot perform analysis.")
         
-        Args:
-            before_image_path: Path to pre-disaster image
-            after_image_path: Path to post-disaster image
-            
-        Returns:
-            AnalysisResponse with damage analysis results
-        """
         start_time = time.time()
         analysis_id = str(uuid.uuid4())
         
@@ -62,33 +116,26 @@ class DamageAnalysisService:
         before_img = self._load_image(before_image_path)
         after_img = self._load_image(after_image_path)
         
-        if self.model_loaded and self.model is not None:
-            # Use actual model for prediction
-            result = await self._run_model_inference(before_img, after_img, analysis_id)
-        else:
-            # Use mock prediction for development
-            result = await self._mock_prediction(before_img, after_img, analysis_id)
+        # Run model inference
+        result = await self._run_model_inference(before_img, after_img, analysis_id)
+        print("Actual model prediction:")
+        print(result)
         
         processing_time = time.time() - start_time
         result.processing_time = round(processing_time, 2)
-        
+        print(f"✅ Analysis completed in {processing_time:.2f} seconds")
+        print(result)
         return result
     
     def _load_image(self, image_path: Path) -> np.ndarray:
-        """Load and preprocess image for model input"""
+        """Load and preprocess image for model input."""
         img = Image.open(image_path)
         
-        # Convert to RGB if needed
         if img.mode != 'RGB':
             img = img.convert('RGB')
         
-        # Resize to model input size (adjust as needed)
         img = img.resize((512, 512))
-        
-        # Convert to numpy array
-        img_array = np.array(img)
-        
-        return img_array
+        return np.array(img)
     
     async def _run_model_inference(
         self,
@@ -96,59 +143,30 @@ class DamageAnalysisService:
         after_img: np.ndarray,
         analysis_id: str
     ) -> AnalysisResponse:
-        """
-        Run actual ML model inference.
+        """Run actual ML model inference."""
         
-        TODO: Implement this with your model:
+        # Prepare tensors
+        before_tensor = self.transform(before_img)
+        after_tensor = self.transform(after_img)
         
-        Example for PyTorch:
-            import torch
-            
-            # Preprocess images
-            before_tensor = self._preprocess_for_model(before_img)
-            after_tensor = self._preprocess_for_model(after_img)
-            
-            # Run inference
-            with torch.no_grad():
-                segmentation_mask = self.model(before_tensor, after_tensor)
-            
-            # Post-process results
-            damage_percentage = self._calculate_damage_percentage(segmentation_mask)
-            damage_class = self._classify_damage(damage_percentage)
-            
-            # Save segmentation mask
-            mask_path = self._save_mask(segmentation_mask, analysis_id)
-        """
-        # Placeholder - replace with actual model inference
-        return await self._mock_prediction(before_img, after_img, analysis_id)
-    
-    async def _mock_prediction(
-        self,
-        before_img: np.ndarray,
-        after_img: np.ndarray,
-        analysis_id: str
-    ) -> AnalysisResponse:
-        """
-        Generate mock prediction for development/testing.
-        Replace this with actual model inference.
-        """
-        # Simulate processing delay
-        await self._simulate_processing_delay()
+        # Concatenate pre + post -> 6 channels
+        input_tensor = torch.cat([before_tensor, after_tensor], dim=0)
+        input_tensor = input_tensor.unsqueeze(0).to(self.device)  # Add batch dim
         
-        # Generate random damage percentage
-        damage_percentage = round(random.uniform(0, 100), 1)
+        # Run inference
+        with torch.no_grad():
+            output = self.model(input_tensor)
+            pred = output.argmax(dim=1).squeeze().cpu().numpy()
         
-        # Determine damage class
+        # Calculate damage metrics from prediction
+        damage_percentage = self._calculate_damage_percentage(pred)
         damage_class = self._get_damage_class(damage_percentage)
+        confidence = self._calculate_confidence(output)
+        detailed_stats = self._calculate_detailed_stats_from_mask(pred)
         
-        # Generate confidence score
-        confidence = round(random.uniform(85, 99), 1)
-        
-        # Calculate detailed stats
-        detailed_stats = self._calculate_detailed_stats(damage_percentage, damage_class)
-        
-        # Create mock segmentation mask
-        mask_path = await self._generate_mock_mask(before_img, after_img, analysis_id, damage_percentage)
+        # Save segmentation mask
+        mask_path = await self._save_prediction_mask(pred, analysis_id)
+        print(f"Mask saved to: {mask_path}")
         
         return AnalysisResponse(
             id=analysis_id,
@@ -157,17 +175,39 @@ class DamageAnalysisService:
             confidence=confidence,
             mask_url=f"/api/results/{analysis_id}/mask" if mask_path else None,
             timestamp=datetime.utcnow(),
-            processing_time=0,  # Will be set by caller
+            processing_time=0,
             detailed_stats=detailed_stats
         )
     
-    async def _simulate_processing_delay(self):
-        """Simulate model processing time"""
-        import asyncio
-        await asyncio.sleep(1.5)  # 1.5 second delay
+    def _calculate_damage_percentage(self, pred: np.ndarray) -> float:
+        """
+        Calculate overall damage percentage from prediction mask.
+        
+        Classes:
+            0: Background (excluded from calculation)
+            1: No Damage
+            2: Minor Damage
+            3: Major Damage
+            4: Destroyed
+        """
+        # Only count building pixels (classes 1-4, excluding background)
+        building_mask = pred > 0
+        building_pixels = np.sum(building_mask)
+        
+        if building_pixels == 0:
+            return 0.0
+        
+        # Weighted damage calculation over building pixels only
+        weighted_sum = sum(
+            self.DAMAGE_WEIGHTS[c] * np.sum(pred == c) 
+            for c in range(1, 5)  # Classes 1-4
+        )
+        
+        damage_pct = (weighted_sum / building_pixels) * 100
+        return round(damage_pct, 1)
     
     def _get_damage_class(self, percentage: float) -> DamageClass:
-        """Classify damage based on percentage"""
+        """Classify overall damage based on percentage."""
         if percentage <= 10:
             return DamageClass.NO_DAMAGE
         elif percentage <= 40:
@@ -177,31 +217,36 @@ class DamageAnalysisService:
         else:
             return DamageClass.DESTROYED
     
-    def _calculate_detailed_stats(
-        self,
-        damage_percentage: float,
-        damage_class: DamageClass
-    ) -> DetailedStats:
-        """Calculate detailed damage breakdown"""
-        intact = 100 - damage_percentage
+    def _calculate_confidence(self, output: 'torch.Tensor') -> float:
+        """Calculate model confidence score."""
+        import torch.nn.functional as F
+        probs = F.softmax(output, dim=1)
+        confidence = probs.max().item() * 100
+        return round(min(confidence, 99.9), 1)
+    
+    def _calculate_detailed_stats_from_mask(self, pred: np.ndarray) -> DetailedStats:
+        """
+        Calculate per-class damage statistics from prediction mask.
         
-        # Distribute damage across categories based on class
-        if damage_class == DamageClass.DESTROYED:
-            destroyed = damage_percentage * 0.6
-            major = damage_percentage * 0.25
-            minor = damage_percentage * 0.15
-        elif damage_class == DamageClass.MAJOR:
-            destroyed = damage_percentage * 0.2
-            major = damage_percentage * 0.5
-            minor = damage_percentage * 0.3
-        elif damage_class == DamageClass.MINOR:
-            destroyed = damage_percentage * 0.05
-            major = damage_percentage * 0.25
-            minor = damage_percentage * 0.7
-        else:
-            destroyed = 0
-            major = damage_percentage * 0.2
-            minor = damage_percentage * 0.8
+        Returns percentages relative to building area (not total image).
+        """
+        # Only count building pixels (classes 1-4)
+        building_mask = pred > 0
+        building_pixels = np.sum(building_mask)
+        
+        if building_pixels == 0:
+            return DetailedStats(
+                intact_area=0.0,
+                minor_damage_area=0.0,
+                major_damage_area=0.0,
+                destroyed_area=0.0
+            )
+        
+        # Calculate percentages relative to building area
+        intact = np.sum(pred == 1) / building_pixels * 100
+        minor = np.sum(pred == 2) / building_pixels * 100
+        major = np.sum(pred == 3) / building_pixels * 100
+        destroyed = np.sum(pred == 4) / building_pixels * 100
         
         return DetailedStats(
             intact_area=round(intact, 1),
@@ -210,61 +255,31 @@ class DamageAnalysisService:
             destroyed_area=round(destroyed, 1)
         )
     
-    async def _generate_mock_mask(
+    async def _save_prediction_mask(
         self,
-        before_img: np.ndarray,
-        after_img: np.ndarray,
-        analysis_id: str,
-        damage_percentage: float
+        pred: np.ndarray,
+        analysis_id: str
     ) -> Optional[Path]:
-        """
-        Generate a mock segmentation mask image.
-        Replace with actual model output.
-        """
+        """Save prediction mask as colored PNG."""
         try:
-            # Create a simple colored mask based on damage
-            height, width = before_img.shape[:2]
-            mask = np.zeros((height, width, 4), dtype=np.uint8)
+            height, width = pred.shape
+            mask_rgba = np.zeros((height, width, 4), dtype=np.uint8)
             
-            # Create random damage regions
-            num_regions = int(5 + damage_percentage / 10)
+            for class_id, color in self.DAMAGE_COLORS.items():
+                mask_rgba[pred == class_id] = color
             
-            for _ in range(num_regions):
-                # Random ellipse parameters
-                cx = random.randint(50, width - 50)
-                cy = random.randint(50, height - 50)
-                rx = random.randint(20, 80)
-                ry = random.randint(20, 80)
-                
-                # Create ellipse mask
-                y, x = np.ogrid[:height, :width]
-                ellipse_mask = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1
-                
-                # Choose color based on damage level
-                if damage_percentage > 75:
-                    color = [220, 38, 38, 180]  # Red - destroyed
-                elif damage_percentage > 50:
-                    color = [249, 115, 22, 160]  # Orange - major
-                elif damage_percentage > 25:
-                    color = [234, 179, 8, 140]  # Yellow - minor
-                else:
-                    color = [34, 197, 94, 120]  # Green - intact
-                
-                mask[ellipse_mask] = color
-            
-            # Save mask
             mask_path = settings.RESULTS_DIR / f"{analysis_id}_mask.png"
-            mask_img = Image.fromarray(mask, 'RGBA')
+            mask_img = Image.fromarray(mask_rgba, 'RGBA')
             mask_img.save(mask_path)
             
             return mask_path
             
         except Exception as e:
-            print(f"Failed to generate mask: {e}")
+            print(f"Failed to save mask: {e}")
             return None
     
     async def get_mask(self, analysis_id: str) -> Optional[Path]:
-        """Get the path to a saved segmentation mask"""
+        """Get the path to a saved segmentation mask."""
         mask_path = settings.RESULTS_DIR / f"{analysis_id}_mask.png"
         if mask_path.exists():
             return mask_path

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { 
   ArrowLeft, 
   Eye, 
@@ -8,127 +8,79 @@ import {
   BarChart3,
   Download,
   RefreshCw,
-  Info,
-  ArrowRight
+  Info
 } from 'lucide-react';
+import { API_BASE_URL } from '../config/api.config';
 
-// Mock segmentation mask component
-function SegmentationMask({ opacity, damagePercentage }) {
-  // Generate random damage regions based on damagePercentage
-  const regions = generateDamageRegions(damagePercentage);
-  
-  return (
-    <svg 
-      className="mask-overlay"
-      style={{ opacity: opacity / 100 }}
-      viewBox="0 0 100 100" 
-      preserveAspectRatio="none"
-    >
-      <defs>
-        {/* Define gradients for smoother look */}
-        <filter id="blur" x="-20%" y="-20%" width="140%" height="140%">
-          <feGaussianBlur stdDeviation="0.5" />
-        </filter>
-      </defs>
-      
-      {/* Intact areas (green) */}
-      {regions.intact.map((region, i) => (
-        <ellipse
-          key={`intact-${i}`}
-          cx={region.x}
-          cy={region.y}
-          rx={region.rx}
-          ry={region.ry}
-          fill="rgba(34, 197, 94, 0.5)"
-          filter="url(#blur)"
-        />
-      ))}
-      
-      {/* Minor damage areas (yellow) */}
-      {regions.minor.map((region, i) => (
-        <ellipse
-          key={`minor-${i}`}
-          cx={region.x}
-          cy={region.y}
-          rx={region.rx}
-          ry={region.ry}
-          fill="rgba(234, 179, 8, 0.5)"
-          filter="url(#blur)"
-        />
-      ))}
-      
-      {/* Major damage areas (orange) */}
-      {regions.major.map((region, i) => (
-        <ellipse
-          key={`major-${i}`}
-          cx={region.x}
-          cy={region.y}
-          rx={region.rx}
-          ry={region.ry}
-          fill="rgba(249, 115, 22, 0.6)"
-          filter="url(#blur)"
-        />
-      ))}
-      
-      {/* Destroyed areas (red) */}
-      {regions.destroyed.map((region, i) => (
-        <ellipse
-          key={`destroyed-${i}`}
-          cx={region.x}
-          cy={region.y}
-          rx={region.rx}
-          ry={region.ry}
-          fill="rgba(220, 38, 38, 0.7)"
-          filter="url(#blur)"
-        />
-      ))}
-    </svg>
-  );
-}
+// Real segmentation mask component that fetches the actual mask from backend
+function SegmentationMask({ opacity, maskUrl }) {
+  const [maskSrc, setMaskSrc] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
 
-// Generate random damage regions based on percentage
-function generateDamageRegions(percentage) {
-  const seed = percentage; // Use percentage as seed for consistency
-  const regions = { intact: [], minor: [], major: [], destroyed: [] };
-  
-  // Total number of regions based on damage
-  const totalRegions = 15 + Math.floor(percentage / 5);
-  
-  for (let i = 0; i < totalRegions; i++) {
-    const region = {
-      x: 10 + ((seed * (i + 1) * 7) % 80),
-      y: 10 + ((seed * (i + 2) * 11) % 80),
-      rx: 5 + ((seed * (i + 3)) % 10),
-      ry: 4 + ((seed * (i + 4)) % 8),
-    };
-    
-    // Distribute regions based on damage percentage
-    const rand = (seed * (i + 5) * 13) % 100;
-    
-    if (percentage > 75) {
-      if (rand < 40) regions.destroyed.push(region);
-      else if (rand < 65) regions.major.push(region);
-      else if (rand < 85) regions.minor.push(region);
-      else regions.intact.push(region);
-    } else if (percentage > 50) {
-      if (rand < 25) regions.destroyed.push(region);
-      else if (rand < 50) regions.major.push(region);
-      else if (rand < 75) regions.minor.push(region);
-      else regions.intact.push(region);
-    } else if (percentage > 25) {
-      if (rand < 10) regions.destroyed.push(region);
-      else if (rand < 30) regions.major.push(region);
-      else if (rand < 60) regions.minor.push(region);
-      else regions.intact.push(region);
-    } else {
-      if (rand < 5) regions.destroyed.push(region);
-      else if (rand < 15) regions.major.push(region);
-      else if (rand < 35) regions.minor.push(region);
-      else regions.intact.push(region);
+  useEffect(() => {
+    if (!maskUrl) {
+      setLoading(false);
+      setError(true);
+      return;
     }
+
+    // Construct full URL for the mask
+    const fullMaskUrl = maskUrl.startsWith('http') 
+      ? maskUrl 
+      : `${API_BASE_URL}${maskUrl}`;
+    
+    console.log('🎭 Loading mask from:', fullMaskUrl);
+    
+    // Fetch the mask image
+    fetch(fullMaskUrl)
+      .then(response => {
+        if (!response.ok) throw new Error('Failed to load mask');
+        return response.blob();
+      })
+      .then(blob => {
+        const url = URL.createObjectURL(blob);
+        setMaskSrc(url);
+        setLoading(false);
+        console.log('✅ Mask loaded successfully');
+      })
+      .catch(err => {
+        console.error('❌ Failed to load mask:', err);
+        setError(true);
+        setLoading(false);
+      });
+
+    // Cleanup
+    return () => {
+      if (maskSrc) {
+        URL.revokeObjectURL(maskSrc);
+      }
+    };
+  }, [maskUrl]);
+
+  if (loading) {
+    return (
+      <div className="mask-overlay flex items-center justify-center bg-black/30">
+        <div className="text-white text-sm">Loading mask...</div>
+      </div>
+    );
   }
-  
-  return regions;
+
+  if (error || !maskSrc) {
+    return null; // Don't show anything if mask failed to load
+  }
+
+  return (
+    <img 
+      src={maskSrc}
+      alt="Segmentation Mask"
+      className="mask-overlay"
+      style={{ 
+        opacity: opacity / 100,
+        mixBlendMode: 'normal'
+      }}
+    />
+  );
 }
 
 // Damage class badge component
@@ -230,7 +182,7 @@ export default function ResultsSection({ beforeImage, afterImage, analysisResult
   const [maskOpacity, setMaskOpacity] = useState(70);
   const [viewMode, setViewMode] = useState('comparison'); // 'comparison', 'before', 'after'
 
-  const { damagePercentage, damageClass, confidence } = analysisResult;
+  const { damagePercentage, damageClass, confidence, segmentationMaskUrl, processingTime, detailedStats } = analysisResult;
 
   // Get progress bar color based on damage
   const getProgressColor = () => {
@@ -337,10 +289,6 @@ export default function ResultsSection({ beforeImage, afterImage, analysisResult
                   </div>
                 </div>
                 
-                {/* Arrow indicator */}
-                <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 hidden lg:block">
-                </div>
-                
                 {/* After image with segmentation */}
                 <div className="relative">
                   <div className="absolute top-3 left-3 z-10 px-3 py-1 glass rounded-lg text-xs font-medium text-red-400">
@@ -352,10 +300,10 @@ export default function ResultsSection({ beforeImage, afterImage, analysisResult
                       alt="After"
                       className="w-full h-auto object-contain"
                     />
-                    {showMask && (
+                    {showMask && segmentationMaskUrl && (
                       <SegmentationMask 
                         opacity={maskOpacity} 
-                        damagePercentage={damagePercentage}
+                        maskUrl={segmentationMaskUrl}
                       />
                     )}
                   </div>
@@ -382,10 +330,10 @@ export default function ResultsSection({ beforeImage, afterImage, analysisResult
                   alt="After"
                   className="w-full h-auto max-h-[500px] object-contain"
                 />
-                {showMask && (
+                {showMask && segmentationMaskUrl && (
                   <SegmentationMask 
                     opacity={maskOpacity} 
-                    damagePercentage={damagePercentage}
+                    maskUrl={segmentationMaskUrl}
                   />
                 )}
               </div>
@@ -497,7 +445,7 @@ export default function ResultsSection({ beforeImage, afterImage, analysisResult
             <div className="space-y-2 text-sm">
               <div className="flex justify-between">
                 <span className="text-gray-500">Model</span>
-                <span className="text-gray-300">Siamese CNN + U-Net</span>
+                <span className="text-gray-300">DeepLabV3+ ResNet50</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-gray-500">Method</span>
@@ -505,7 +453,7 @@ export default function ResultsSection({ beforeImage, afterImage, analysisResult
               </div>
               <div className="flex justify-between">
                 <span className="text-gray-500">Processing Time</span>
-                <span className="text-gray-300">2.1 seconds</span>
+                <span className="text-gray-300">{processingTime?.toFixed(2) || '—'} seconds</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-gray-500">Resolution</span>
@@ -513,6 +461,43 @@ export default function ResultsSection({ beforeImage, afterImage, analysisResult
               </div>
             </div>
           </div>
+
+          {/* Detailed Stats */}
+          {detailedStats && (
+            <div className="glass-light rounded-xl p-4">
+              <h4 className="text-sm font-semibold text-gray-300 mb-3">Area Breakdown</h4>
+              <div className="space-y-2 text-sm">
+                <div className="flex justify-between items-center">
+                  <span className="text-gray-500 flex items-center gap-2">
+                    <div className="w-3 h-3 rounded-full bg-green-500"></div>
+                    Intact
+                  </span>
+                  <span className="text-gray-300">{detailedStats.intactArea?.toFixed(1) || 0}%</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-gray-500 flex items-center gap-2">
+                    <div className="w-3 h-3 rounded-full bg-yellow-500"></div>
+                    Minor Damage
+                  </span>
+                  <span className="text-gray-300">{detailedStats.minorDamageArea?.toFixed(1) || 0}%</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-gray-500 flex items-center gap-2">
+                    <div className="w-3 h-3 rounded-full bg-orange-500"></div>
+                    Major Damage
+                  </span>
+                  <span className="text-gray-300">{detailedStats.majorDamageArea?.toFixed(1) || 0}%</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-gray-500 flex items-center gap-2">
+                    <div className="w-3 h-3 rounded-full bg-red-500"></div>
+                    Destroyed
+                  </span>
+                  <span className="text-gray-300">{detailedStats.destroyedArea?.toFixed(1) || 0}%</span>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -1,26 +1,26 @@
 /**
  * Damage Analysis API Service
- * Handles all API calls related to satellite image damage analysis
+ * Handles all API calls to the FastAPI backend for satellite image damage analysis
  */
 
 import { apiClient } from './client';
 import { API_ENDPOINTS } from '../../config/api.config';
 
 /**
- * Analysis result structure from FastAPI:
+ * Analysis result structure from FastAPI backend:
  * {
- *   id: string,                    // Unique analysis ID
- *   damagePercentage: number,      // 0-100
- *   damageClass: string,           // 'No Damage', 'Minor', 'Major', 'Destroyed'
+ *   id: string,                    // Unique analysis ID (UUID)
+ *   damage_percentage: number,     // 0-100
+ *   damage_class: string,          // 'no_damage', 'minor', 'major', 'destroyed'
  *   confidence: number,            // 0-100
- *   segmentationMaskUrl: string,   // URL to download mask image
+ *   mask_url: string|null,         // URL to download mask image
  *   timestamp: string,             // ISO timestamp
- *   processingTime: number,        // Processing time in seconds
- *   detailedStats: {
- *     intactArea: number,          // Percentage
- *     minorDamageArea: number,
- *     majorDamageArea: number,
- *     destroyedArea: number,
+ *   processing_time: number,       // Processing time in seconds
+ *   detailed_stats: {
+ *     intact_area: number,         // Percentage
+ *     minor_damage_area: number,
+ *     major_damage_area: number,
+ *     destroyed_area: number,
  *   }
  * }
  */
@@ -37,7 +37,10 @@ class DamageAnalysisService {
     formData.append('before_image', beforeImage);
     formData.append('after_image', afterImage);
 
+    console.log('🚀 Sending analysis request to backend...');
     const result = await apiClient.postFormData(API_ENDPOINTS.ANALYZE, formData);
+    console.log('📊 Received response from backend:', result);
+    
     return this.transformResponse(result);
   }
 
@@ -78,31 +81,35 @@ class DamageAnalysisService {
   }
 
   /**
-   * Transform API response to frontend format
-   * Adjust this based on your FastAPI response structure
+   * Transform API response from snake_case to camelCase for frontend
+   * @param {Object} apiResponse - Raw response from FastAPI
+   * @returns {Object} Transformed response for frontend
    */
   transformResponse(apiResponse) {
-    // Map FastAPI response to frontend format
-    // Adjust field names based on your actual API response
+    // Map snake_case FastAPI response to camelCase frontend format
+    const detailedStats = apiResponse.detailed_stats || {};
+    
     return {
-      id: apiResponse.id || apiResponse.analysis_id,
-      damagePercentage: apiResponse.damage_percentage || apiResponse.damagePercentage,
-      damageClass: this.mapDamageClass(apiResponse.damage_class || apiResponse.damageClass),
-      confidence: apiResponse.confidence || apiResponse.confidence_score,
-      segmentationMaskUrl: apiResponse.mask_url || apiResponse.segmentationMaskUrl,
-      timestamp: apiResponse.timestamp || apiResponse.created_at,
-      processingTime: apiResponse.processing_time || apiResponse.processingTime,
-      detailedStats: apiResponse.detailed_stats || apiResponse.detailedStats || {
-        intactArea: 100 - (apiResponse.damage_percentage || apiResponse.damagePercentage || 0),
-        minorDamageArea: 0,
-        majorDamageArea: 0,
-        destroyedArea: 0,
+      id: apiResponse.id,
+      damagePercentage: apiResponse.damage_percentage,
+      damageClass: this.mapDamageClass(apiResponse.damage_class),
+      confidence: apiResponse.confidence,
+      segmentationMaskUrl: apiResponse.mask_url,
+      timestamp: apiResponse.timestamp,
+      processingTime: apiResponse.processing_time,
+      detailedStats: {
+        intactArea: detailedStats.intact_area ?? 0,
+        minorDamageArea: detailedStats.minor_damage_area ?? 0,
+        majorDamageArea: detailedStats.major_damage_area ?? 0,
+        destroyedArea: detailedStats.destroyed_area ?? 0,
       },
     };
   }
 
   /**
-   * Map damage class from API to display format
+   * Map damage class from API snake_case to display format
+   * @param {string} damageClass - Damage class from API
+   * @returns {string} Display-friendly damage class
    */
   mapDamageClass(damageClass) {
     const classMap = {
@@ -110,9 +117,8 @@ class DamageAnalysisService {
       'minor': 'Minor',
       'major': 'Major',
       'destroyed': 'Destroyed',
-      // Add more mappings as needed
     };
-    return classMap[damageClass?.toLowerCase()] || damageClass;
+    return classMap[damageClass?.toLowerCase()] || damageClass || 'Unknown';
   }
 }
 

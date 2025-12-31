@@ -59,6 +59,7 @@ backend/results/*
 
 # Environment files
 backend/.env
+backend/models/best.pth
 
 # ================================
 # IDE / Editor

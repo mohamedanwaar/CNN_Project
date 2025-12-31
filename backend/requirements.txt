@@ -8,12 +8,10 @@ pydantic
 pydantic-settings
 aiofiles
 
-# For ML Model (uncomment when needed)
-# torch
-# torchvision
-# tensorflow
-# opencv-python
+# PyTorch for ML Model
+torch
+torchvision
 
-# For PDF report generation
+# For PDF report generation (optional)
 # reportlab
 # weasyprint
